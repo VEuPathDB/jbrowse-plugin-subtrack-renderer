@@ -1,3 +1,4 @@
+import DisplayType from '@jbrowse/core/pluggableElementTypes/DisplayType'
 import HiddenGroupsMixin from '@jbrowse/display-kit/HiddenGroupsMixin'
 import { types } from '@jbrowse/mobx-state-tree'
 
@@ -55,13 +56,14 @@ function extendedDisplay() {
       _name: string,
       cb: (element: unknown, props: { group: string }) => unknown,
     ) => {
+      // extendDisplayType skips anything that is not a LazyStateModelElement
       cb(
-        {
+        Object.assign(Object.create(DisplayType.prototype) as object, {
           name: 'LinearBasicDisplay',
           extendStateModel: (fn: (m: IAnyModelType) => IAnyModelType) => {
             extend = fn
           },
-        },
+        }),
         { group: 'display' },
       )
     },
