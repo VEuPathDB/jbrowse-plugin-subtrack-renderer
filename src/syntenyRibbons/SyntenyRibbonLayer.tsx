@@ -1,12 +1,15 @@
 import React from 'react'
 
-import OverlayCanvas from '@jbrowse/render-core/OverlayCanvas'
+import HostOverlayCanvas from '@jbrowse/render-core/OverlayCanvas'
 import { observer } from 'mobx-react'
 
+import hostDefault from '../hostDefault'
 import { orthologGroupOf } from '../syntenyRescale/syntenyFeatureId'
 import { buildRibbons, ribbonPolygon, ribbonRefName } from './ribbonGeometry'
 
 import type { RibbonBox, RibbonPolygon } from './ribbonGeometry'
+
+const OverlayCanvas = hostDefault(HostOverlayCanvas)
 
 /** What this layer needs off the display; everything else about it is private. */
 export interface RibbonLayerModel {
