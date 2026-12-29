@@ -70,7 +70,7 @@
     "@jbrowse/cli": "^5.0.0-beta.18",
     "@jbrowse/core": "5.0.0-rc.2",
     "@jbrowse/development-tools": "^2.2.1",
-    "@jbrowse/display-kit": "^5.0.0-beta.18",
+    "@jbrowse/display-kit": "5.0.0-rc.2",
     "@jbrowse/mobx-state-tree": "^6.10.0",
     "@jbrowse/plugin-canvas": "^5.0.0-beta.18",
     "@jbrowse/render-core": "5.0.0-beta.18",

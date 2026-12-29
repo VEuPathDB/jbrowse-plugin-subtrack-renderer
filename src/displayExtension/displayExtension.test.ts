@@ -1,4 +1,5 @@
 import DisplayType from '@jbrowse/core/pluggableElementTypes/DisplayType'
+import FacetWritesMixin from '@jbrowse/display-kit/FacetWritesMixin'
 import HiddenGroupsMixin from '@jbrowse/display-kit/HiddenGroupsMixin'
 import { types } from '@jbrowse/mobx-state-tree'
 
@@ -13,7 +14,21 @@ import type { IAnyModelType } from '@jbrowse/mobx-state-tree'
 let catalog: unknown[] = []
 let facetField = ''
 let facetHidden: string[] = []
-let lastFacet: { field: string; sort?: readonly string[] } | undefined
+let lastSort: readonly string[] | undefined
+let hiddenWrites: string[][] = []
+
+function stubbedConf(path: string | string[]) {
+  if (path === 'metadata') {
+    return { subtracks: catalog }
+  }
+  if (Array.isArray(path) && path[0] === 'facet' && path[1] === 'field') {
+    return facetField
+  }
+  if (Array.isArray(path) && path[0] === 'facet' && path[1] === 'hidden') {
+    return facetHidden
+  }
+  return undefined
+}
 
 // Spread the real modules: core's own internals import these same barrels, so
 // replacing them wholesale breaks the package being tested.
@@ -25,17 +40,15 @@ jest.mock('@jbrowse/core/util', () => ({
 
 jest.mock('@jbrowse/core/configuration', () => ({
   ...jest.requireActual('@jbrowse/core/configuration'),
-  getConf: (_node: unknown, path: string | string[]) => {
-    if (path === 'metadata') {
-      return { subtracks: catalog }
+  getConf: (_node: unknown, path: string | string[]) => stubbedConf(path),
+  // rc.2's HiddenGroupsMixin reads and writes `facet.hidden` through these
+  readConfObject: (_node: unknown, path: string | string[]) =>
+    stubbedConf(path),
+  setConf: (_node: unknown, path: string[], value: string[]) => {
+    if (path[0] === 'facet' && path[1] === 'hidden') {
+      hiddenWrites.push(value)
+      facetHidden = value
     }
-    if (Array.isArray(path) && path[0] === 'facet' && path[1] === 'field') {
-      return facetField
-    }
-    if (Array.isArray(path) && path[0] === 'facet' && path[1] === 'hidden') {
-      return facetHidden
-    }
-    return undefined
   },
 }))
 
@@ -74,33 +87,43 @@ function extendedDisplay() {
     throw new Error('extendDisplayType never reached LinearBasicDisplay')
   }
 
-  // `setFacet` is a real LinearBasicDisplay action; the stand-in records what
-  // the extension writes so the sort can be asserted. The real
+  // `setFacetSort` is FacetWritesMixin's action on rc.2's LinearBasicDisplay;
+  // the stand-in records what the extension writes so the sort can be
+  // asserted. The real
   // HiddenGroupsMixin is composed in because the extension overrides its
-  // `hiddenGroupKeys`, which is what the canvas display actually reads.
-  lastFacet = undefined
+  // `hiddenGroups`, which is what rc.2's LinearBasicDisplay actually reads.
+  lastSort = undefined
+  hiddenWrites = []
   const stand = types
     .model('TestBasicDisplay', {})
     .views(() => ({
       get groupKeySpace() {
         return facetField
       },
+      get configuration() {
+        return { stubbedConfiguration: true }
+      },
     }))
     .actions(() => ({
-    trackMenuItems(): MenuItem[] {
-      return BASE_MENU
-    },
-    setFacet(facet?: { field: string; sort?: readonly string[] }) {
-      lastFacet = facet
-    },
-  }))
+      trackMenuItems(): MenuItem[] {
+        return BASE_MENU
+      },
+      setFacetSort(sort: readonly string[]) {
+        lastSort = sort
+      },
+    }))
   const base = types.compose(HiddenGroupsMixin(), stand)
 
   return extend(base).create({}) as {
     trackMenuItems: () => MenuItem[]
     displayHiddenGroupKeys: ReadonlySet<string>
+    hiddenGroups: ReadonlySet<string>
     hiddenGroupKeys: ReadonlySet<string>
+    groupStateKey: unknown
     setSubtrackSelection: (labels: string[]) => void
+    setHiddenGroups: (keys: readonly string[]) => void
+    hideGroup: (key: string) => void
+    showAllGroups: () => void
   }
 }
 
@@ -178,8 +201,15 @@ describe('initial visibility', () => {
     catalog = [{ label: 'a' }, { label: 'b' }, { label: 'c' }]
     const display = extendedDisplay()
     display.setSubtrackSelection(['c', 'a'])
-    expect(lastFacet).toEqual({ field: 'subtrack', sort: ['c', 'a'] })
+    expect(lastSort).toEqual(['c', 'a'])
     expect([...display.displayHiddenGroupKeys]).toEqual(['b'])
+  })
+
+  it("names the sort action rc.2's display actually has", () => {
+    // The stand-in above can only prove the call; this pins its name to the
+    // real mixin, which renamed `setFacet` once already.
+    const real = FacetWritesMixin().create({}) as { setFacetSort?: unknown }
+    expect(typeof real.setFacetSort).toBe('function')
   })
 
   it('hides nothing on a track with no catalog', () => {
@@ -188,16 +218,45 @@ describe('initial visibility', () => {
   })
 })
 
-describe('the lanes the canvas display drops', () => {
-  // beta.18 removed HiddenGroupsMixin's displayHiddenGroupKeys hook: its own
-  // hiddenGroupKeys now reads only facet.hidden, so the catalog's default-off
-  // lanes all showed. These pin the fold the extension restores.
+describe("the lanes rc.2's layout drops", () => {
+  // rc.2's LinearBasicDisplay reads `hiddenGroups` for its layout inputs,
+  // hidden-feature ids, known sections and groupStateKey; `hiddenGroupKeys`
+  // survives only as a deprecated alias nothing in the display reads.
   beforeEach(() => {
     facetField = 'subtrack'
     facetHidden = []
   })
 
-  it("include the catalog's default-off lanes", () => {
+  it("hiddenGroups includes the catalog's default-off lanes", () => {
+    catalog = [
+      { label: 'a', visible: true },
+      { label: 'b', visible: false },
+    ]
+    expect([...extendedDisplay().hiddenGroups]).toEqual(['b'])
+  })
+
+  it("hiddenGroups folds the reader's chip hides beside the catalog's", () => {
+    catalog = [
+      { label: 'a', visible: true },
+      { label: 'b', visible: false },
+      { label: 'c', visible: true },
+    ]
+    facetHidden = ['a']
+    expect([...extendedDisplay().hiddenGroups].sort()).toEqual(['a', 'b'])
+  })
+
+  it('groupStateKey changes with the selection, so live figures redraw', () => {
+    catalog = [
+      { label: 'a', visible: true },
+      { label: 'b', visible: false },
+    ]
+    const display = extendedDisplay()
+    expect(display.groupStateKey).toEqual([['b'], undefined])
+    display.setSubtrackSelection(['a', 'b'])
+    expect(display.groupStateKey).toEqual([[], undefined])
+  })
+
+  it('the deprecated hiddenGroupKeys alias agrees', () => {
     catalog = [
       { label: 'a', visible: true },
       { label: 'b', visible: false },
@@ -205,18 +264,43 @@ describe('the lanes the canvas display drops', () => {
     expect([...extendedDisplay().hiddenGroupKeys]).toEqual(['b'])
   })
 
-  it("include what the reader hid from a chip, beside the plugin's own", () => {
+  it('hides nothing when neither half hides anything', () => {
+    catalog = [{ label: 'a' }]
+    expect(extendedDisplay().hiddenGroups.size).toBe(0)
+  })
+})
+
+describe('facet.hidden holds only what the reader hid', () => {
+  beforeEach(() => {
+    facetField = 'subtrack'
+    facetHidden = []
     catalog = [
       { label: 'a', visible: true },
       { label: 'b', visible: false },
       { label: 'c', visible: true },
     ]
-    facetHidden = ['a']
-    expect([...extendedDisplay().hiddenGroupKeys].sort()).toEqual(['a', 'b'])
   })
 
-  it('are none when neither half hides anything', () => {
-    catalog = [{ label: 'a' }]
-    expect(extendedDisplay().hiddenGroupKeys.size).toBe(0)
+  it('setHiddenGroups never writes the catalog defaults', () => {
+    // The Sections dialog seeds itself from hiddenGroups and writes the whole
+    // set back on Apply.
+    const display = extendedDisplay()
+    display.setHiddenGroups([...display.hiddenGroups, 'c'])
+    expect(hiddenWrites).toEqual([['c']])
+    expect([...display.hiddenGroups].sort()).toEqual(['b', 'c'])
+  })
+
+  it('hideGroup adds only the chip it was given', () => {
+    const display = extendedDisplay()
+    display.hideGroup('a')
+    expect(facetHidden).toEqual(['a'])
+  })
+
+  it("showAllGroups reveals the reader's hides and keeps the defaults hidden", () => {
+    facetHidden = ['a']
+    const display = extendedDisplay()
+    display.showAllGroups()
+    expect(facetHidden).toEqual([])
+    expect([...display.hiddenGroups]).toEqual(['b'])
   })
 })

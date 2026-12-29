@@ -3,6 +3,10 @@ import { lazy } from 'react'
 import { getConf } from '@jbrowse/core/configuration'
 import { extendDisplayType } from '@jbrowse/core/pluggableElementTypes'
 import { getContainingTrack, getDialogHost } from '@jbrowse/core/util'
+import {
+  hiddenGroupsOf,
+  setHiddenGroupsOn,
+} from '@jbrowse/display-kit/HiddenGroupsMixin'
 import { cast, types } from '@jbrowse/mobx-state-tree'
 
 import { resolveSubtracks } from '../resolveSubtracks'
@@ -94,7 +98,7 @@ export default function installDisplayExtension(pluginManager: PluginManager) {
          * degrades instead of hiding real lanes.
          *
          * Derived rather than stored, so there is no second copy of the truth;
-         * the reader's own chip-hiding composes on top in `hiddenGroupKeys`
+         * the reader's own chip-hiding composes on top in `hiddenGroups`
          * below.
          */
         get displayHiddenGroupKeys(): ReadonlySet<string> {
@@ -120,13 +124,14 @@ export default function installDisplayExtension(pluginManager: PluginManager) {
       }))
       .views(self => ({
         /**
-         * Overrides HiddenGroupsMixin's getter, which in beta.18 reads only
-         * `facet.hidden`: the hook this fold used to go through upstream was
-         * removed. Unsanctioned, see docs/facet-upstream-gaps.md.
+         * Overrides HiddenGroupsMixin's getter, which rc.2's layout, section
+         * list and groupStateKey all read, folding the catalog's hidden lanes
+         * beside the reader's `facet.hidden`. Unsanctioned, see
+         * docs/facet-upstream-gaps.md.
          */
-        get hiddenGroupKeys(): ReadonlySet<string> {
+        get hiddenGroups(): ReadonlySet<string> {
           const own: ReadonlySet<string> = self.displayHiddenGroupKeys
-          const reader: ReadonlySet<string> = self.hiddenGroups
+          const reader = hiddenGroupsOf(self.configuration, self.groupKeySpace)
           if (own.size === 0) {
             return reader
           }
@@ -135,6 +140,18 @@ export default function installDisplayExtension(pluginManager: PluginManager) {
       }))
       .actions(self => ({
         /**
+         * Callers such as the Sections dialog hand back the whole of
+         * `hiddenGroups`; the catalog's lanes are stripped so `facet.hidden`
+         * keeps only the reader's own hides.
+         */
+        setHiddenGroups(keys: readonly string[]) {
+          const own: ReadonlySet<string> = self.displayHiddenGroupKeys
+          setHiddenGroupsOn(
+            self.configuration,
+            keys.filter(k => !own.has(k)),
+          )
+        },
+        /**
          * One reader action writes both halves: the order goes to the facet's
          * `sort`, the membership to our own prop, which the hidden-keys getter
          * derives from. `sort` is no part of `groupKeySpace`, so writing it
@@ -142,16 +159,14 @@ export default function installDisplayExtension(pluginManager: PluginManager) {
          */
         setSubtrackSelection(labels: string[]) {
           self.subtrackSelection = cast(labels)
-          const field = facetFieldOf(self)
-          if (field) {
-            self.setFacet({ field, sort: labels })
+          if (facetFieldOf(self)) {
+            self.setFacetSort(labels)
           }
         },
         resetSubtrackSelection() {
           self.subtrackSelection = undefined
-          const field = facetFieldOf(self)
-          if (field) {
-            self.setFacet({ field, sort: [] })
+          if (facetFieldOf(self)) {
+            self.setFacetSort([])
           }
         },
         openSubtrackSelector() {
