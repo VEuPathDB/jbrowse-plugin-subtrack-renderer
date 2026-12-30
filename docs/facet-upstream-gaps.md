@@ -1,7 +1,8 @@
 # facet: upstream gaps
 
 **Status:** two of three closed upstream; one open and deferred. Two
-unsanctioned extension points, both broken between 5.0.0-beta.10 and beta.18.
+unsanctioned extension points, both broken between 5.0.0-beta.10 and beta.18;
+the hidden-lane one broke again at rc.2.
 **Audience:** whoever next touches lane rendering in this plugin
 
 Renamed from `groupby-upstream-gaps.md`. JBrowse renamed the feature from
@@ -125,16 +126,55 @@ plugin hid the catalog's default-off lanes. beta.18 removed it (upstream
 them), and hidden sections became config only, `facet.hidden`. Nothing errored:
 every one of a synteny track's 126 lanes simply showed.
 
-The plugin now overrides `hiddenGroupKeys` itself, folding its own set into
-`hiddenGroups` (`facet.hidden`). The canvas display reads `hiddenGroupKeys`, so
-the behaviour is beta.10's exactly, and `displayExtension.test.ts` pins the fold
-against the real mixin. **This is an override of a getter upstream no longer
-treats as an extension point** — the same liability as the overlay below.
+beta.18 through rc.1 the plugin overrode `hiddenGroupKeys`, the getter the
+display read, folding its own set into `hiddenGroups` (`facet.hidden`).
+
+**rc.2 moved the read to `hiddenGroups`** and kept `hiddenGroupKeys` only as a
+deprecated alias returning it (`packages/display-kit/src/HiddenGroupsMixin.ts:122`).
+Nothing in `LinearBasicDisplay` reads the alias. At tag `v5.0.0-rc.2`:
+
+| reader | what it does with `hiddenGroups` |
+|---|---|
+| `plugins/features/src/LinearBasicDisplay/basicDisplayLayoutViews.ts:352` | `layoutInputs.hiddenGroupKeys`, which `layout.ts:109` drops from the stack |
+| `basicDisplayLayoutViews.ts:117` | `hiddenGroupFeatureIds`, features unplaced by choice (heights, truncation counts) |
+| `plugins/features/src/LinearBasicDisplay/baseModel.ts:395` | `knownSections`, the Sections dialog's rows |
+| `packages/display-kit/src/HiddenGroupsMixin.ts:134` | `groupStateKey`, what a live figure keys its redraw on |
+| `packages/display-kit/src/SectionsDialog.tsx:46,63` | seeds the dialog, writes the whole set back with `setHiddenGroups` on Apply |
+| `GroupLabelChips.tsx:82`, `groupByMenu.ts:218` | the "Show N hidden" chip and Show menu row |
+
+So the old override computed the right set and nothing read it: every one of
+the synteny track's 126 lanes drew again, with no error.
+
+The plugin now overrides `hiddenGroups` itself: the reader's
+`hiddenGroupsOf(configuration, groupKeySpace)` plus the catalog lanes the
+selection leaves out. It also overrides `setHiddenGroups` to strip those lanes
+before writing, because the Sections dialog hands back the whole of
+`hiddenGroups` on Apply; without the guard the catalog defaults would land in
+`facet.hidden`. `hideGroup` and `showAllGroups` write through upstream's
+`hideGroupOn` / `setHiddenGroups`, so `facet.hidden` holds only what the reader
+hid, and "Show all" clears exactly that. `displayExtension.test.ts` pins this
+against rc.2's real mixin.
+
+Known cost, accepted: the chip and Show menu count every hidden lane, so a
+catalog with 116 default-off lanes always offers "Show 116 hidden", and clicking
+it clears only the reader's own hides. The Sections dialog lists default-off
+lanes as hidden; ticking one there does not show it. "Select subtracks..." is
+the route for those. The alternative, overriding only `layoutInputs` and
+`hiddenGroupFeatureIds`, keeps those counts right but depends on an internal
+object's shape, and was not taken.
+
+**This is still an override of a getter upstream does not offer as an extension
+point**: the same liability as the overlay below.
+
+The same release renamed the facet write: `setFacet({field, sort})` became
+`FacetWritesMixin`'s `setFacetSort(sort)` (`packages/display-kit/src/FacetWritesMixin.ts:110`).
+The selection's order is written through it, and a test pins the name against
+the real mixin.
 
 The sanctioned shape would be to write the selection into `facet.hidden`
 (catalog minus selection), the way upstream's own self-alignment lane went. That
 merges the reader's chip hides and the curated selection into one set, so
-"Show all" would show every catalog lane — a change to what a selection means,
+"Show all" would show every catalog lane: a change to what a selection means,
 so it was not taken as part of a version bump.
 
 ## Open: a display cannot add an overlay layer
